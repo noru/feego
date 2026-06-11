@@ -77,3 +77,73 @@ func TestPercentFee_VarRate(t *testing.T) {
 		t.Errorf("got %s", res.FeeItems[0].Amount)
 	}
 }
+
+func TestTieredFee_Marginal(t *testing.T) {
+	// Tiers: 0-1000 @ 3%, 1000-5000 @ 2%, >5000 @ 1%
+	// amount=3000: (1000*0.03) + (2000*0.02) = 30 + 40 = 70
+	op := TieredFee{
+		Basis: "amount",
+		Mode:  "marginal",
+		Tiers: []Tier{
+			{UpTo: strPtr("1000"), Rate: "0.03"},
+			{UpTo: strPtr("5000"), Rate: "0.02"},
+			{Rate: "0.01"},
+		},
+		Currency: "USD",
+	}
+	vars := map[string]interface{}{"amount": decimal.NewFromInt(3000)}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.FeeItems[0].Amount.Equal(decimal.NewFromInt(70)) {
+		t.Errorf("got %s, want 70", res.FeeItems[0].Amount)
+	}
+}
+
+func TestTieredFee_Flat(t *testing.T) {
+	// Tiers: 0-1000 @ 3%, 1000-5000 @ 2%, >5000 @ 1%
+	// amount=3000: falls in 1000-5000 band → 3000*0.02 = 60
+	op := TieredFee{
+		Basis: "amount",
+		Mode:  "flat",
+		Tiers: []Tier{
+			{UpTo: strPtr("1000"), Rate: "0.03"},
+			{UpTo: strPtr("5000"), Rate: "0.02"},
+			{Rate: "0.01"},
+		},
+		Currency: "USD",
+	}
+	vars := map[string]interface{}{"amount": decimal.NewFromInt(3000)}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.FeeItems[0].Amount.Equal(decimal.NewFromInt(60)) {
+		t.Errorf("got %s, want 60", res.FeeItems[0].Amount)
+	}
+}
+
+func TestTieredFee_ExactBoundary(t *testing.T) {
+	// amount exactly at tier boundary: 1000 → should use first tier (0-1000 inclusive)
+	op := TieredFee{
+		Basis: "amount",
+		Mode:  "flat",
+		Tiers: []Tier{
+			{UpTo: strPtr("1000"), Rate: "0.03"},
+			{Rate: "0.02"},
+		},
+		Currency: "USD",
+	}
+	vars := map[string]interface{}{"amount": decimal.NewFromInt(1000)}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1000 <= 1000 → first tier → 1000 * 0.03 = 30
+	if !res.FeeItems[0].Amount.Equal(decimal.NewFromInt(30)) {
+		t.Errorf("got %s, want 30", res.FeeItems[0].Amount)
+	}
+}
+
+func strPtr(s string) *string { return &s }

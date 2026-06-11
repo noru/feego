@@ -2,6 +2,8 @@ package feeengine
 
 import (
 	"fmt"
+
+	"github.com/shopspring/decimal"
 )
 
 // --- FlatFee ---
@@ -54,3 +56,103 @@ func (p PercentFee) execute(vars map[string]interface{}) (OperationResult, error
 }
 
 func (p PercentFee) opType() string { return "percent_fee" }
+
+// --- TieredFee ---
+
+// Tier is one band in a tiered fee schedule.
+// UpTo nil means "catch-all" (applies to any amount above the previous tier).
+type Tier struct {
+	UpTo *string // decimal string; nil = no upper bound
+	Rate string  // constant, $var, or expression
+}
+
+// TieredFee applies a stepped fee schedule to a basis variable.
+// Mode "marginal": each band's rate applies only to the amount within that band.
+// Mode "flat": the rate of the matching band applies to the full amount.
+type TieredFee struct {
+	Basis    string
+	Mode     string // "marginal" or "flat"
+	Tiers    []Tier
+	Currency string
+}
+
+func (t TieredFee) execute(vars map[string]interface{}) (OperationResult, error) {
+	basisVal, ok := vars[t.Basis]
+	if !ok {
+		return OperationResult{}, fmt.Errorf("tiered_fee: basis variable %q not found", t.Basis)
+	}
+	amount, err := toDecimal(basisVal)
+	if err != nil {
+		return OperationResult{}, fmt.Errorf("tiered_fee basis: %w", err)
+	}
+
+	var fee decimal.Decimal
+	switch t.Mode {
+	case "marginal":
+		fee, err = t.calcMarginal(amount, vars)
+	case "flat":
+		fee, err = t.calcFlat(amount, vars)
+	default:
+		return OperationResult{}, fmt.Errorf("tiered_fee: unknown mode %q (use 'marginal' or 'flat')", t.Mode)
+	}
+	if err != nil {
+		return OperationResult{}, err
+	}
+	return OperationResult{
+		FeeItems: []FeeItem{{Amount: fee, Currency: t.Currency}},
+	}, nil
+}
+
+func (t TieredFee) calcMarginal(amount decimal.Decimal, vars map[string]interface{}) (decimal.Decimal, error) {
+	total := decimal.Zero
+	prev := decimal.Zero
+	for _, tier := range t.Tiers {
+		if amount.LessThanOrEqual(prev) {
+			break
+		}
+		rate, err := resolveValue(tier.Rate, vars)
+		if err != nil {
+			return decimal.Zero, err
+		}
+		if tier.UpTo == nil {
+			total = total.Add(amount.Sub(prev).Mul(rate))
+			break
+		}
+		upTo, err := decimal.NewFromString(*tier.UpTo)
+		if err != nil {
+			return decimal.Zero, fmt.Errorf("tiered_fee: invalid up_to %q", *tier.UpTo)
+		}
+		band := decimal.Min(amount, upTo).Sub(prev)
+		if band.IsPositive() {
+			total = total.Add(band.Mul(rate))
+		}
+		prev = upTo
+	}
+	return total, nil
+}
+
+func (t TieredFee) calcFlat(amount decimal.Decimal, vars map[string]interface{}) (decimal.Decimal, error) {
+	for _, tier := range t.Tiers {
+		if tier.UpTo == nil {
+			rate, err := resolveValue(tier.Rate, vars)
+			if err != nil {
+				return decimal.Zero, err
+			}
+			return amount.Mul(rate), nil
+		}
+		upTo, err := decimal.NewFromString(*tier.UpTo)
+		if err != nil {
+			return decimal.Zero, fmt.Errorf("tiered_fee: invalid up_to %q", *tier.UpTo)
+		}
+		if amount.LessThanOrEqual(upTo) {
+			rate, err := resolveValue(tier.Rate, vars)
+			if err != nil {
+				return decimal.Zero, err
+			}
+			return amount.Mul(rate), nil
+		}
+	}
+	return decimal.Zero, nil
+}
+
+func (t TieredFee) opType() string { return "tiered_fee" }
