@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/expr-lang/expr"
+	"github.com/shopspring/decimal"
 )
 
 // Engine holds compiled rules and creates Sessions.
@@ -34,6 +35,61 @@ func New(rules ...Rule) (*Engine, error) {
 		}
 	}
 	return &Engine{rules: rules}, nil
+}
+
+// SolveInclusive finds the value of basisVar such that basisVar + fees ≈ targetTotal
+// for the given currency. Useful for fee-included (gross-up) calculations where the
+// caller knows the total the payer will pay but needs to determine the net base amount.
+//
+// It iterates using Newton's method, estimating the effective rate from the first
+// iteration to set the step size. Converges within 0.001 of targetTotal or returns error.
+func (e *Engine) SolveInclusive(
+	vars map[string]interface{},
+	basisVar string,
+	targetTotal decimal.Decimal,
+	currency string,
+) (*SolveResult, error) {
+	const maxIterations = 50
+	tolerance := decimal.NewFromFloat(0.001)
+	one := decimal.NewFromInt(1)
+
+	estimate := targetTotal.Mul(decimal.NewFromFloat(0.9))
+	divisor := one // calibrated after first iteration
+
+	for i := 0; i < maxIterations; i++ {
+		v := make(map[string]interface{}, len(vars)+1)
+		for k, val := range vars {
+			v[k] = val
+		}
+		v[basisVar] = estimate
+
+		result, err := e.NewSession(v).StepAll()
+		if err != nil {
+			return nil, fmt.Errorf("solve_inclusive iteration %d: %w", i+1, err)
+		}
+
+		fees := result.Summary[currency]
+		total := estimate.Add(fees)
+
+		if total.Sub(targetTotal).Abs().LessThan(tolerance) {
+			return &SolveResult{Result: result, BasisValue: estimate, Iterations: i + 1}, nil
+		}
+
+		// After first iteration, calibrate Newton step using effective rate = fees / estimate
+		if i == 0 && estimate.IsPositive() {
+			if r := fees.Div(estimate); r.IsPositive() {
+				divisor = one.Add(r)
+			}
+		}
+
+		next := estimate.Add(targetTotal.Sub(total).Div(divisor))
+		if next.IsNegative() || next.GreaterThan(targetTotal) {
+			next = targetTotal.Mul(decimal.NewFromFloat(0.9))
+		}
+		estimate = next
+	}
+
+	return nil, fmt.Errorf("solve_inclusive: did not converge within %d iterations", maxIterations)
 }
 
 // NewSession creates a new Session with the given initial variables.

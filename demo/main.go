@@ -338,8 +338,14 @@ func onrampEngine() *feego.Engine {
 }
 
 func onrampVars(amount decimal.Decimal) map[string]interface{} {
+	v := onrampBaseVars()
+	v["amount"] = amount
+	return v
+}
+
+// onrampBaseVars returns the non-basis variables for SolveInclusive (no "amount").
+func onrampBaseVars() map[string]interface{} {
 	return map[string]interface{}{
-		"amount":             amount,
 		"network_fee_usdt":   decimal.NewFromFloat(0.27),
 		"kes2usd_rate":       decimal.NewFromFloat(0.01),
 		"crypto2usd_rate":    decimal.NewFromFloat(0.99231),
@@ -372,42 +378,30 @@ func demo10OnRamp() {
 	fmt.Println()
 }
 
-// demo11FeeIncluded: iterative gross-up — find base amount such that amount+fees = target total
+// demo11FeeIncluded: fee-included gross-up via Engine.SolveInclusive
 func demo11FeeIncluded() {
-	fmt.Println("--- Demo 11: Fee included (iterative gross-up) ---")
+	fmt.Println("--- Demo 11: Fee included (engine-level gross-up) ---")
 
 	engine := onrampEngine()
 	requestAmount := decimal.NewFromFloat(10000)
 
-	// Step 1: compute exclusive fees at face value
+	// Exclusive: fees on top of the requested amount
 	exclusiveResult, _ := engine.NewSession(onrampVars(requestAmount)).StepAll()
 	exclusiveFees := exclusiveResult.Summary["KES"]
 	targetTotal := requestAmount.Add(exclusiveFees)
 	fmt.Printf("  exclusive: amount=10000, fees=%s KES, pay_total=%s KES\n",
 		exclusiveFees.StringFixed(2), targetTotal.StringFixed(2))
 
-	// Step 2: iterate — find amount such that amount + fees(amount) ≈ targetTotal
-	estimate := targetTotal.Mul(decimal.NewFromFloat(0.9))
-	tolerance := decimal.NewFromFloat(0.001)
-	divisor := decimal.NewFromFloat(1.03) // effective combined rate (3% × gross)
-
-	for i := 0; i < 20; i++ {
-		r, _ := engine.NewSession(onrampVars(estimate)).StepAll()
-		fees := r.Summary["KES"]
-		total := estimate.Add(fees)
-		diff := total.Sub(targetTotal).Abs()
-
-		if diff.LessThan(tolerance) {
-			fmt.Printf("  inclusive: converged in %d iterations\n", i+1)
-			fmt.Printf("  amount=%s KES, fees=%s KES, total=%s KES\n",
-				estimate.StringFixed(2), fees.StringFixed(2), total.StringFixed(2))
-			break
-		}
-
-		estimate = estimate.Add(targetTotal.Sub(total).Div(divisor))
-		if estimate.IsNegative() || estimate.GreaterThan(targetTotal) {
-			estimate = targetTotal.Mul(decimal.NewFromFloat(0.9))
-		}
+	// Inclusive: engine solves for amount such that amount + fees(amount) = targetTotal
+	sr, err := engine.SolveInclusive(onrampBaseVars(), "amount", targetTotal, "KES")
+	if err != nil {
+		fmt.Printf("  error: %v\n", err)
+		return
 	}
+	fmt.Printf("  inclusive: converged in %d iterations\n", sr.Iterations)
+	fmt.Printf("  amount=%s KES, fees=%s KES, total=%s KES\n",
+		sr.BasisValue.StringFixed(2),
+		sr.Summary["KES"].StringFixed(2),
+		sr.BasisValue.Add(sr.Summary["KES"]).StringFixed(2))
 	fmt.Println()
 }

@@ -46,3 +46,10 @@ type Result struct {
 	Audit    []AuditEntry
 	Pending  []string // rule names still waiting for variables
 }
+
+// SolveResult is returned by Engine.SolveInclusive.
+type SolveResult struct {
+	*Result
+	BasisValue decimal.Decimal // converged value of the basis variable
+	Iterations int
+}
