@@ -156,3 +156,54 @@ func (t TieredFee) calcFlat(amount decimal.Decimal, vars map[string]interface{})
 }
 
 func (t TieredFee) opType() string { return "tiered_fee" }
+
+// --- DeriveVar ---
+
+// DeriveVar computes new variables from existing ones using arithmetic expressions.
+// Derived variables are injected into the session and available to subsequent rules.
+type DeriveVar struct {
+	Outputs map[string]string // varName → arithmetic expression
+}
+
+func (d DeriveVar) execute(vars map[string]interface{}) (OperationResult, error) {
+	derived := make(map[string]interface{}, len(d.Outputs))
+	for name, expr := range d.Outputs {
+		val, err := evalArithmetic(expr, vars)
+		if err != nil {
+			return OperationResult{}, fmt.Errorf("derive_var %q: %w", name, err)
+		}
+		derived[name] = val
+	}
+	return OperationResult{DerivedVars: derived}, nil
+}
+
+func (d DeriveVar) opType() string { return "derive_var" }
+
+// --- Conditional ---
+
+// ConditionalCase is one branch in a Conditional operation.
+type ConditionalCase struct {
+	Condition string
+	Operation Operation
+}
+
+// Conditional selects the first case whose condition evaluates to true and executes its operation.
+// If no case matches, it produces no output (recorded in audit as no-match).
+type Conditional struct {
+	Cases []ConditionalCase
+}
+
+func (c Conditional) execute(vars map[string]interface{}) (OperationResult, error) {
+	for _, cas := range c.Cases {
+		matched, err := evalCondition(cas.Condition, vars)
+		if err != nil {
+			return OperationResult{}, fmt.Errorf("conditional case condition: %w", err)
+		}
+		if matched {
+			return cas.Operation.execute(vars)
+		}
+	}
+	return OperationResult{}, nil // no case matched
+}
+
+func (c Conditional) opType() string { return "conditional" }

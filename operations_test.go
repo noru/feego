@@ -147,3 +147,76 @@ func TestTieredFee_ExactBoundary(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestDeriveVar(t *testing.T) {
+	op := DeriveVar{
+		Outputs: map[string]string{
+			"base": "gross / (1 + rate)",
+		},
+	}
+	vars := map[string]interface{}{
+		"gross": decimal.NewFromFloat(103),
+		"rate":  decimal.NewFromFloat(0.03),
+	}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.FeeItems) != 0 {
+		t.Errorf("DeriveVar should produce no fee items")
+	}
+	base, ok := res.DerivedVars["base"]
+	if !ok {
+		t.Fatal("expected derived var 'base'")
+	}
+	d, err := toDecimal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := decimal.NewFromFloat(103).Div(decimal.NewFromFloat(1.03))
+	if !d.Equal(expected) {
+		t.Errorf("got %s, want %s", d, expected)
+	}
+}
+
+func TestConditional_FirstMatch(t *testing.T) {
+	op := Conditional{
+		Cases: []ConditionalCase{
+			{
+				Condition: `user_type == "vip"`,
+				Operation: FlatFee{Amount: "-10", Currency: "USD"},
+			},
+			{
+				Condition: `user_type == "basic"`,
+				Operation: FlatFee{Amount: "-5", Currency: "USD"},
+			},
+		},
+	}
+	vars := map[string]interface{}{"user_type": "vip"}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.FeeItems) != 1 {
+		t.Fatalf("expected 1 fee item, got %d", len(res.FeeItems))
+	}
+	if !res.FeeItems[0].Amount.Equal(decimal.NewFromInt(-10)) {
+		t.Errorf("got %s", res.FeeItems[0].Amount)
+	}
+}
+
+func TestConditional_NoMatch(t *testing.T) {
+	op := Conditional{
+		Cases: []ConditionalCase{
+			{Condition: `user_type == "vip"`, Operation: FlatFee{Amount: "-10", Currency: "USD"}},
+		},
+	}
+	vars := map[string]interface{}{"user_type": "basic"}
+	res, err := op.execute(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.FeeItems) != 0 {
+		t.Errorf("expected no fee items when no case matches")
+	}
+}
