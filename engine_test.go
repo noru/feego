@@ -1,4 +1,4 @@
-package feeengine
+package feego
 
 import "testing"
 

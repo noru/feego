@@ -1,4 +1,4 @@
-module github.com/noru/feeengine
+module github.com/noru/feego
 
 go 1.26.4
 

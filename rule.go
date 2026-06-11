@@ -1,4 +1,4 @@
-package feeengine
+package feego
 
 // Operation is implemented by all typed fee operations.
 // Execute receives the current session variables and returns fees or derived vars.

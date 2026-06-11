@@ -1,4 +1,4 @@
-package feeengine
+package feego
 
 import "github.com/shopspring/decimal"
 
