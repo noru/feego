@@ -75,10 +75,22 @@ func (e *Engine) SolveInclusive(
 			return &SolveResult{Result: result, BasisValue: estimate, Iterations: i + 1}, nil
 		}
 
-		// After first iteration, calibrate Newton step using effective rate = fees / estimate
+		// After first pass, estimate marginal rate via finite difference:
+		// d(total)/d(estimate) ≈ 1 + combined_rate (e.g. 1.03).
+		// Using fees/estimate (average rate) overestimates when fixed fees are present,
+		// producing a too-small Newton step and more iterations.
 		if i == 0 && estimate.IsPositive() {
-			if r := fees.Div(estimate); r.IsPositive() {
-				divisor = one.Add(r)
+			eps := estimate.Mul(decimal.NewFromFloat(0.001))
+			vc := make(map[string]interface{}, len(vars)+1)
+			for k, val := range vars {
+				vc[k] = val
+			}
+			vc[basisVar] = estimate.Add(eps)
+			if rc, err2 := e.NewSession(vc).StepAll(); err2 == nil {
+				total2 := estimate.Add(eps).Add(rc.Summary[currency])
+				if d := total2.Sub(total).Div(eps); d.IsPositive() {
+					divisor = d
+				}
 			}
 		}
 

@@ -378,30 +378,38 @@ func demo10OnRamp() {
 	fmt.Println()
 }
 
-// demo11FeeIncluded: fee-included gross-up via Engine.SolveInclusive
+// demo11FeeIncluded: fee-included gross-up via Engine.SolveInclusive.
+//
+// The two scenarios start from opposite directions:
+//
+//	Exclusive — "I have 10 000 KES net; what does the payer send?"
+//	Inclusive — "The payer will send exactly 10 000 KES; what is my net?"
 func demo11FeeIncluded() {
 	fmt.Println("--- Demo 11: Fee included (engine-level gross-up) ---")
 
 	engine := onrampEngine()
-	requestAmount := decimal.NewFromFloat(10000)
 
-	// Exclusive: fees on top of the requested amount
-	exclusiveResult, _ := engine.NewSession(onrampVars(requestAmount)).StepAll()
+	// Exclusive: net base = 10 000 KES → compute payer's gross total
+	netBase := decimal.NewFromFloat(10000)
+	exclusiveResult, _ := engine.NewSession(onrampVars(netBase)).StepAll()
 	exclusiveFees := exclusiveResult.Summary["KES"]
-	targetTotal := requestAmount.Add(exclusiveFees)
-	fmt.Printf("  exclusive: amount=10000, fees=%s KES, pay_total=%s KES\n",
-		exclusiveFees.StringFixed(2), targetTotal.StringFixed(2))
+	exclusiveTotal := netBase.Add(exclusiveFees)
+	fmt.Printf("  exclusive: net=%s KES, fees=%s KES → payer sends %s KES\n",
+		netBase.StringFixed(2), exclusiveFees.StringFixed(2), exclusiveTotal.StringFixed(2))
 
-	// Inclusive: engine solves for amount such that amount + fees(amount) = targetTotal
-	sr, err := engine.SolveInclusive(onrampBaseVars(), "amount", targetTotal, "KES")
+	// Inclusive: payer budget = 10 000 KES gross → engine solves for net base
+	payerBudget := decimal.NewFromFloat(10000)
+	sr, err := engine.SolveInclusive(onrampBaseVars(), "amount", payerBudget, "KES")
 	if err != nil {
 		fmt.Printf("  error: %v\n", err)
 		return
 	}
-	fmt.Printf("  inclusive: converged in %d iterations\n", sr.Iterations)
-	fmt.Printf("  amount=%s KES, fees=%s KES, total=%s KES\n",
+	inclusiveTotal := sr.BasisValue.Add(sr.Summary["KES"])
+	fmt.Printf("  inclusive: payer sends %s KES, net=%s KES, fees=%s KES → total=%s KES (converged in %d iterations)\n",
+		payerBudget.StringFixed(2),
 		sr.BasisValue.StringFixed(2),
 		sr.Summary["KES"].StringFixed(2),
-		sr.BasisValue.Add(sr.Summary["KES"]).StringFixed(2))
+		inclusiveTotal.StringFixed(2),
+		sr.Iterations)
 	fmt.Println()
 }
